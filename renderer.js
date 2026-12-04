@@ -1,66 +1,40 @@
 /**
  * renderer.js
- * Renderizador Canvas 2D de alto rendimiento (60 FPS, adaptado a devicePixelRatio)
- * con agrupación por tramos horizontales y buffer de bloom neón en una sola pasada.
+ * Renderizador Canvas 2D de alto rendimiento (60 FPS, adaptado a móvil y DPR)
+ * exclusivo para paleta dorada, con agrupación por tramos horizontales,
+ * viñeta atmosférica cálida y bloom de doble etapa sin sobrecarga de GPU.
  */
 
 (function (global) {
   "use strict";
 
-  const BG_COLOR = "#050507";
-  const NUM_SHADES = 18;
-  const GLOW_THRESHOLD = 0.76;
+  const BG_COLOR = "#040406";
+  const NUM_SHADES = 20;
+  const GLOW_THRESHOLD = 0.72;
   const GLOW_SCALE = 0.25;
+  const BLOOM_SCALE = 0.10;
 
-  const PALETTE_DEFS = {
-    rosa: {
-      label: "Rosa Neón",
-      stemStops: [
-        [0.0, [10, 61, 36]],     // #0a3d24
-        [0.58, [34, 197, 94]],   // #22c55e
-        [1.0, [187, 247, 208]],  // #bbf7d0
-      ],
-      petalStops: [
-        [0.0, [112, 26, 117]],   // #701a75
-        [0.48, [236, 72, 153]],  // #ec4899
-        [0.82, [251, 207, 232]], // #fbcfe8
-        [1.0, [255, 255, 255]],  // #ffffff
-      ],
-      particleColor: "#fde68a",
-      glowColor: "rgba(236, 72, 153, 0.85)",
-    },
-    cian: {
-      label: "Cian Cibernético",
-      stemStops: [
-        [0.0, [8, 51, 68]],      // #083344
-        [0.58, [6, 182, 212]],   // #06b6d4
-        [1.0, [165, 243, 252]],  // #a5f3fc
-      ],
-      petalStops: [
-        [0.0, [49, 46, 129]],    // #312e81
-        [0.45, [59, 130, 246]],  // #3b82f6
-        [0.80, [34, 211, 238]],  // #22d3ee
-        [1.0, [255, 255, 255]],  // #ffffff
-      ],
-      particleColor: "#67e8f9",
-      glowColor: "rgba(34, 211, 238, 0.85)",
-    },
-    dorado: {
-      label: "Dorado",
-      stemStops: [
-        [0.0, [20, 51, 29]],     // #14331d
-        [0.58, [74, 222, 128]],  // #4ade80
-        [1.0, [217, 249, 157]],  // #d9f99d
-      ],
-      petalStops: [
-        [0.0, [120, 53, 15]],    // #78350f
-        [0.46, [245, 158, 11]],  // #f59e0b
-        [0.82, [254, 240, 138]], // #fef08a
-        [1.0, [255, 255, 255]],  // #ffffff
-      ],
-      particleColor: "#fef08a",
-      glowColor: "rgba(251, 191, 36, 0.85)",
-    },
+  const GOLD_DEF = {
+    stemStops: [
+      [0.0, [14, 42, 22]],      // Verde bosque profundo
+      [0.45, [48, 148, 78]],    // Esmeralda orgánico
+      [0.82, [148, 212, 108]],  // Verde oliva dorado
+      [1.0, [226, 245, 168]],   // Borde bañado en luz cálida
+    ],
+    petalStops: [
+      [0.0, [108, 44, 6]],      // Bronce ámbar oscuro en sombra
+      [0.36, [217, 119, 6]],    // Oro cobrizo intenso
+      [0.64, [245, 182, 24]],   // Dorado puro luminoso
+      [0.86, [254, 236, 142]],  // Oro champán brillante
+      [1.0, [255, 252, 230]],   // Destello especular oro blanco
+    ],
+    centerStops: [
+      [0.0, [146, 64, 14]],     // Ámbar tostado
+      [0.52, [245, 158, 11]],   // Miel dorada
+      [0.85, [254, 240, 138]],  // Polen brillante
+      [1.0, [255, 253, 238]],   // Núcleo resplandeciente
+    ],
+    particleColor: "#fde68a",
   };
 
   function buildGradientLUT(stops, count) {
@@ -90,43 +64,39 @@
     constructor(canvas) {
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d", { alpha: false });
+
       this.glowCanvas = document.createElement("canvas");
       this.glowCtx = this.glowCanvas.getContext("2d");
+
+      this.bloomCanvas = document.createElement("canvas");
+      this.bloomCtx = this.bloomCanvas.getContext("2d");
 
       this.width = 0;
       this.height = 0;
       this.dpr = 1;
       this.cols = 0;
       this.rows = 0;
-      this.charW = 8;
-      this.charH = 14;
-      this.charAspect = 8 / 14;
+      this.charW = 6;
+      this.charH = 10;
+      this.charAspect = 0.6;
       this.offsetX = 0;
       this.offsetY = 0;
-      this.fontCss = "13px 'JetBrains Mono', 'Fira Code', Consolas, monospace";
+      this.fontCss = "10px 'JetBrains Mono', 'SF Mono', 'Menlo', 'Roboto Mono', Consolas, monospace";
+      this.bgGradient = null;
 
-      this.palettes = {};
-      for (const [key, def] of Object.entries(PALETTE_DEFS)) {
-        this.palettes[key] = {
-          stem: buildGradientLUT(def.stemStops, NUM_SHADES),
-          petal: buildGradientLUT(def.petalStops, NUM_SHADES),
-          particleColor: def.particleColor,
-          glowColor: def.glowColor,
-        };
-      }
-      this.activePaletteKey = "rosa";
+      this.palette = {
+        stem: buildGradientLUT(GOLD_DEF.stemStops, NUM_SHADES),
+        petal: buildGradientLUT(GOLD_DEF.petalStops, NUM_SHADES),
+        center: buildGradientLUT(GOLD_DEF.centerStops, NUM_SHADES),
+        particleColor: GOLD_DEF.particleColor,
+      };
 
       // Cubetas de tramos horizontales [x, y, str, ...] por tono
       this._stemBuckets = Array.from({ length: NUM_SHADES }, () => []);
       this._petalBuckets = Array.from({ length: NUM_SHADES }, () => []);
+      this._centerBuckets = Array.from({ length: NUM_SHADES }, () => []);
       this._glowRuns = []; // [x, y, text, color]
       this._particleList = [];
-    }
-
-    setPalette(key) {
-      if (this.palettes[key]) {
-        this.activePaletteKey = key;
-      }
     }
 
     resize() {
@@ -140,13 +110,25 @@
       this.canvas.width = Math.max(1, Math.floor(w * dpr));
       this.canvas.height = Math.max(1, Math.floor(h * dpr));
 
-      // Buffer de bloom a 1/4 de resolución para efecto glow instantáneo a 60 FPS
+      // Buffers de bloom en cascada (1/4 y 1/10) para halo dorado suave a 60 FPS en móvil
       this.glowCanvas.width = Math.max(1, Math.floor(w * GLOW_SCALE));
       this.glowCanvas.height = Math.max(1, Math.floor(h * GLOW_SCALE));
+      this.bloomCanvas.width = Math.max(1, Math.floor(w * BLOOM_SCALE));
+      this.bloomCanvas.height = Math.max(1, Math.floor(h * BLOOM_SCALE));
 
-      const minDim = Math.min(w, h);
-      const fontSize = Math.max(11, Math.min(16, Math.round(minDim / 52)));
-      this.fontCss = `${fontSize}px 'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace`;
+      // Fuente fina y nítida en móvil para maximizar columnas y detalle ASCII
+      const isPortrait = h > w;
+      let fontSize;
+      if (w <= 540) {
+        fontSize = Math.max(7.5, Math.min(10.5, w / 52));
+      } else if (isPortrait) {
+        fontSize = Math.max(8.5, Math.min(12, w / 64));
+      } else {
+        fontSize = Math.max(9.5, Math.min(13.5, Math.min(w, h) / 68));
+      }
+      fontSize = Math.round(fontSize * 2) / 2;
+
+      this.fontCss = `${fontSize}px 'JetBrains Mono', 'SF Mono', 'Menlo', 'Roboto Mono', 'Cascadia Mono', Consolas, monospace`;
 
       const ctx = this.ctx;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -160,37 +142,52 @@
       gctx.textBaseline = "top";
       gctx.textAlign = "left";
 
+      const bctx = this.bloomCtx;
+      bctx.setTransform(1, 0, 0, 1, 0, 0);
+      bctx.imageSmoothingEnabled = true;
+
       const measuredW = ctx.measureText("MMMMMMMMMM").width / 10;
-      this.charW = Math.max(6, measuredW);
-      this.charH = Math.max(11, Math.round(fontSize * 1.28));
+      this.charW = Math.max(4.4, measuredW);
+      this.charH = Math.max(8.5, Math.round(fontSize * 1.16));
       this.charAspect = this.charW / this.charH;
 
-      this.cols = Math.max(24, Math.floor(w / this.charW));
-      this.rows = Math.max(16, Math.floor(h / this.charH));
+      this.cols = Math.max(32, Math.floor(w / this.charW));
+      this.rows = Math.max(24, Math.floor(h / this.charH));
       this.offsetX = (w - this.cols * this.charW) * 0.5;
       this.offsetY = (h - this.rows * this.charH) * 0.5;
+
+      // Viñeta radial cálida sutil detrás del ramo dorado
+      const cx = w * 0.5;
+      const cy = h * 0.46;
+      const rad = Math.max(w, h) * 0.65;
+      const grad = ctx.createRadialGradient(cx, cy, rad * 0.04, cx, cy, rad);
+      grad.addColorStop(0.0, "#140d04");
+      grad.addColorStop(0.45, "#090705");
+      grad.addColorStop(1.0, BG_COLOR);
+      this.bgGradient = grad;
     }
 
     draw(engine) {
       const ctx = this.ctx;
       const gctx = this.glowCtx;
+      const bctx = this.bloomCtx;
       const cols = engine.cols;
       const rows = engine.rows;
       const kindBuf = engine.kindBuffer;
       const lumBuf = engine.lumBuffer;
       const chBuf = engine.charIdxBuffer;
-      const pal = this.palettes[this.activePaletteKey];
+      const pal = this.palette;
       const ramp = global.ASCII_RAMP;
 
-      ctx.shadowBlur = 0;
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = 1.0;
-      ctx.fillStyle = BG_COLOR;
+      ctx.fillStyle = this.bgGradient || BG_COLOR;
       ctx.fillRect(0, 0, this.width, this.height);
 
       for (let i = 0; i < NUM_SHADES; i++) {
         this._stemBuckets[i].length = 0;
         this._petalBuckets[i].length = 0;
+        this._centerBuckets[i].length = 0;
       }
       this._glowRuns.length = 0;
       this._particleList.length = 0;
@@ -203,6 +200,7 @@
       const KIND_STEM = global.KIND_STEM;
       const KIND_PETAL = global.KIND_PETAL;
       const KIND_PARTICLE = global.KIND_PARTICLE;
+      const KIND_CENTER = global.KIND_CENTER;
       const maxShade = NUM_SHADES - 1;
 
       // Agrupar caracteres adyacentes del mismo tipo y tono en tramos horizontales
@@ -229,7 +227,7 @@
           const startC = c;
           const lum0 = lumBuf[idx];
           const shade = Math.min(maxShade, Math.max(0, Math.round(lum0 * maxShade)));
-          const isGlow = lum0 >= GLOW_THRESHOLD;
+          const isGlow = lum0 >= GLOW_THRESHOLD || kind === KIND_CENTER;
           let runText = ramp[chBuf[idx]];
           c++;
 
@@ -250,11 +248,14 @@
           } else if (kind === KIND_PETAL) {
             this._petalBuckets[shade].push(px, py, runText);
             if (isGlow) this._glowRuns.push(px, py, runText, pal.petal[shade]);
+          } else if (kind === KIND_CENTER) {
+            this._centerBuckets[shade].push(px, py, runText);
+            this._glowRuns.push(px, py, runText, pal.center[shade]);
           }
         }
       }
 
-      // Pasada 1: Dibujar todos los tramos de tallo, hojas y pétalos con máxima nitidez
+      // Pasada 1: Tallos, hojas, pétalos y corazón dorado nítidos
       for (let s = 0; s < NUM_SHADES; s++) {
         const list = this._stemBuckets[s];
         if (list.length > 0) {
@@ -275,7 +276,17 @@
         }
       }
 
-      // Pasada 2: Partículas flotantes
+      for (let s = 0; s < NUM_SHADES; s++) {
+        const list = this._centerBuckets[s];
+        if (list.length > 0) {
+          ctx.fillStyle = pal.center[s];
+          for (let i = 0; i < list.length; i += 3) {
+            ctx.fillText(list[i + 2], list[i], list[i + 1]);
+          }
+        }
+      }
+
+      // Pasada 2: Polen dorado flotante
       if (this._particleList.length > 0) {
         ctx.fillStyle = pal.particleColor;
         for (let i = 0; i < this._particleList.length; i += 4) {
@@ -285,28 +296,38 @@
         ctx.globalAlpha = 1.0;
       }
 
-      // Pasada 3: Halo glow neón en buffer reducido (blur en 1/4 de resolución)
+      // Pasada 3: Bloom dorado de doble etapa (rápido en móvil, sin shadowBlur)
       if (this._glowRuns.length > 0 || this._particleList.length > 0) {
         gctx.clearRect(0, 0, this.width, this.height);
-        gctx.shadowColor = pal.glowColor;
-        gctx.shadowBlur = 3;
         for (let i = 0; i < this._glowRuns.length; i += 4) {
           gctx.fillStyle = this._glowRuns[i + 3];
           gctx.fillText(this._glowRuns[i + 2], this._glowRuns[i], this._glowRuns[i + 1]);
         }
         if (this._particleList.length > 0) {
-          gctx.shadowColor = pal.particleColor;
           gctx.fillStyle = pal.particleColor;
           for (let i = 0; i < this._particleList.length; i += 4) {
+            gctx.globalAlpha = this._particleList[i + 3];
             gctx.fillText(this._particleList[i + 2], this._particleList[i], this._particleList[i + 1]);
           }
+          gctx.globalAlpha = 1.0;
         }
-        gctx.shadowBlur = 0;
+
+        // Submuestreo suave a 1/10 para aura amplia cálida
+        bctx.clearRect(0, 0, this.bloomCanvas.width, this.bloomCanvas.height);
+        bctx.drawImage(this.glowCanvas, 0, 0, this.bloomCanvas.width, this.bloomCanvas.height);
 
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
-        ctx.globalAlpha = 0.78;
+        ctx.imageSmoothingEnabled = true;
+
+        // Halo cercano nítido
+        ctx.globalAlpha = 0.48;
         ctx.drawImage(this.glowCanvas, 0, 0, this.width, this.height);
+
+        // Aura difusa amplia
+        ctx.globalAlpha = 0.56;
+        ctx.drawImage(this.bloomCanvas, 0, 0, this.width, this.height);
+
         ctx.restore();
       }
     }
