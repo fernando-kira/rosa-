@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASCII 3D Blooming Flowers — @pythonascii style</title>
+  <link rel="stylesheet" href="style.css" />
+  <script defer src="flower_math.js"></script>
+  <script defer src="renderer.js"></script>
+  <script defer src="main.js"></script>
+</head>
+<body>
+  <canvas id="ascii-canvas" aria-label="Animación procedural 3D en arte ASCII de flores creciendo y floreciendo"></canvas>
+
+  <!-- HUD flotante ultra-minimalista (ocultable con la tecla H) -->
+  <aside id="hud" class="hud" aria-label="Controles de animación">
+    <div class="hud-meta">
+      <span id="status-badge" class="badge">Creciendo · 0%</span>
+      <span id="fps-badge" class="fps">60 FPS</span>
+      <span class="hint">Tecla <b>H</b>: ocultar · Arrastra: rotar 3D</span>
+    </div>
+
+    <div class="hud-controls">
+      <button id="btn-replay" type="button" class="btn btn-accent" title="Reiniciar crecimiento desde cero">
+        Replay
+      </button>
+      <button id="btn-pause" type="button" class="btn" title="Pausar o reanudar animación">
+        Pausa
+      </button>
+
+      <div class="divider" aria-hidden="true"></div>
+
+      <div class="palette-group" role="group" aria-label="Selector de paleta de color">
+        <button type="button" class="palette-btn active" data-palette="rosa">
+          <span class="dot dot-rosa"></span>Rosa Neón
+        </button>
+        <button type="button" class="palette-btn" data-palette="cian">
+          <span class="dot dot-cian"></span>Cian Cibernético
+        </button>
+        <button type="button" class="palette-btn" data-palette="dorado">
+          <span class="dot dot-dorado"></span>Dorado
+        </button>
+      </div>
+
+      <div class="divider" aria-hidden="true"></div>
+
+      <button id="btn-code" type="button" class="btn btn-ghost" title="Ver código Python equivalente">
+        Python
+      </button>
+    </div>
+  </aside>
+
+  <!-- Modal con código fuente Python equivalente -->
+  <div id="code-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
+    <div class="modal-card">
+      <header class="modal-header">
+        <div>
+          <h2 id="modal-title">Motor Python Equivalente (NumPy + Tkinter)</h2>
+          <p class="modal-sub">Proyección perspectiva 3D, Z-buffer vectorizado e iluminación direccional</p>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-copy" type="button" class="btn btn-accent">Copiar script</button>
+          <button id="btn-close-modal" type="button" class="btn" aria-label="Cerrar modal">✕</button>
+        </div>
+      </header>
+      <pre class="code-box"><code id="python-code"></code></pre>
+    </div>
+  </div>
+</body>
+</html>
